@@ -1,0 +1,59 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # чтобы выложить APK в Releases
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Распаковать проект, если он загружен ZIP-архивом
+        run: |
+          if [ ! -f settings.gradle ]; then
+            zip=$(find . -maxdepth 1 -name '*.zip' | head -n 1)
+            if [ -n "$zip" ]; then unzip -q -o "$zip" -d /tmp/project; else cp -r . /tmp/project; fi
+            dir=$(dirname "$(find /tmp/project -name settings.gradle | head -n 1)")
+            test -f "$dir/settings.gradle" || { echo "Не найден проект: загрузи PhysicsDemo.zip в корень репозитория"; exit 1; }
+            cp -r "$dir"/. .
+          fi
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+
+      - name: Тесты физики
+        run: |
+          cmake -S . -B build-host
+          cmake --build build-host -j 4
+          ./build-host/test_physics
+
+      - name: Сборка APK
+        run: |
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk PhysicsDemo.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PhysicsDemo-apk
+          path: PhysicsDemo.apk
+
+      - name: Выложить APK в Releases
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}-${{ github.run_attempt }}" PhysicsDemo.apk \
+            --target "$GITHUB_SHA" --title "Сборка №${{ github.run_number }}" \
+            --notes "Скачай PhysicsDemo.apk и установи на телефон."
