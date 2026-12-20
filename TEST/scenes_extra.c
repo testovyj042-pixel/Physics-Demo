@@ -22,7 +22,7 @@ typedef struct {
 static const ex_def defs[EXTRA_COUNT] = {
     {"Пирамида 4 яруса", "Шар сбивает пирамиду из кубиков", K_PYRAMID, 4, 14, 2.5f, 15, 14},
     {"Пирамида 6 ярусов", "Большая пирамида", K_PYRAMID, 6, 22, 3.0f, 17, 16},
-    {"Пирамида 8, сильный удар", "Быстрый шар против большой пирамиды", K_PYRAMID, 8, 34, 3.5f, 19, 16},
+    {"Пирамида 8, сильный удар", "Быстрый шар против большой пирамиды", K_PYRAMID, 8, 26, 3.5f, 19, 16},
     {"Башня 4 яруса", "Столб из кубиков 3×3", K_TOWER, 4, 14, 2.5f, 15, 14},
     {"Башня 7 ярусов", "Высокая башня падает", K_TOWER, 7, 18, 4.0f, 18, 16},
     {"Башня 10, тяжёлый шар", "Высокая башня и мощный удар", K_TOWER, 10, 20, 5.0f, 20, 18},
@@ -68,6 +68,7 @@ static const ex_def* def(const scene_state* s) { return &defs[s->index - SCENE_C
 /* Шар для удара: летит слева направо в начале сцены. */
 static void launcher(phys_world* w, scene_state* s) {
     s->ids[0] = scene_ball(w, -11.0f, 1.2f, 0, 0.9f, 20.0f + def(s)->b * 2.0f, 0xf1f5f9);
+    phys_body_set_damping(w, s->ids[0], 0.5f, 0.8f);   /* сопротивление качению */
     s->n = 1;
 }
 
@@ -260,6 +261,7 @@ static void update(phys_world* w, scene_state* s, float dt) {
         if (s->step < d->a && s->t > 1.0f + s->step * 1.1f) {
             int id = scene_ball(w, -12.0f, 1.0f, (scene_rand(s) - 0.5f) * 2.5f, 0.45f, 3.0f,
                                 0xfbbf24);
+            phys_body_set_damping(w, id, 0.5f, 0.8f);
             phys_body_set_velocity(w, id, d->b, 0.4f, 0);
             s->step++;
         }

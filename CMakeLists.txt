@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(PhysicsDemo C CXX)
 
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)   # без оптимизации физика в 10 раз медленнее
+endif()
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
