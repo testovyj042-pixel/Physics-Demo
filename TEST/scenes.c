@@ -1,15 +1,57 @@
 #include "scenes.h"
+#include "custom.h"
 #include <string.h>
 
-static const scene* const all[SCENE_COUNT] = {
-    &scene01_smash, &scene02_domino, &scene03_wrecking, &scene04_explosion, &scene05_cradle,
-    &scene06_bridge, &scene07_jelly, &scene08_galton, &scene09_tornado, &scene10_blackhole,
-};
+static scene table[SCENE_BUILTIN + CUSTOM_MAX];
+static int ready;
 
-const scene* scene_get(int i) { return all[((i % SCENE_COUNT) + SCENE_COUNT) % SCENE_COUNT]; }
+static void rebuild_custom(void) {
+    for (int k = 0; k < custom_count(); ++k) custom_fill(&table[SCENE_BUILTIN + k], k);
+}
+
+static void init(void) {
+    if (ready) return;
+    ready = 1;
+    const scene* classic[SCENE_COUNT] = {
+        &scene01_smash, &scene02_domino, &scene03_wrecking, &scene04_explosion, &scene05_cradle,
+        &scene06_bridge, &scene07_jelly, &scene08_galton, &scene09_tornado, &scene10_blackhole,
+    };
+    for (int i = 0; i < SCENE_COUNT; ++i) table[i] = *classic[i];
+    extra_build(&table[SCENE_COUNT]);
+    rebuild_custom();
+}
+
+int scene_total(void) { init(); return SCENE_BUILTIN + custom_count(); }
+
+const scene* scene_get(int i) {
+    int n = scene_total();
+    return &table[((i % n) + n) % n];
+}
+
+int scene_add_custom(const char* text, char* err, int errlen) {
+    init();
+    int k = custom_add(text, err, errlen);
+    if (k < 0) return -1;
+    rebuild_custom();
+    return SCENE_BUILTIN + k;
+}
+
+void scene_remove_custom(int index) {
+    init();
+    if (!scene_is_custom(index)) return;
+    custom_remove(index - SCENE_BUILTIN);
+    rebuild_custom();
+}
+
+int scene_is_custom(int index) { init(); return index >= SCENE_BUILTIN && index < scene_total(); }
+const char* scene_custom_text(int index) { return scene_is_custom(index) ? custom_text(index - SCENE_BUILTIN) : 0; }
+const char* scene_custom_example(void) { return custom_example(); }
 
 void scene_start(int i, phys_world* w, scene_state* s) {
     memset(s, 0, sizeof(*s));
+    int n = scene_total();
+    i = ((i % n) + n) % n;
+    s->index = i;
     s->rng = 12345u + (unsigned)i;
     phys_world_clear(w);
     scene_get(i)->setup(w, s);

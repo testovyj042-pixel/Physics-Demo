@@ -13,9 +13,11 @@ add_library(phys STATIC
     engine/src/phys_c.cpp)
 target_include_directories(phys PUBLIC engine/include)
 
-# Папка TEST: 10 демонстраций
+# Папка TEST: 50 демонстраций + загрузчик своих тестов
 add_library(scenes STATIC
     TEST/scenes.c
+    TEST/scenes_extra.c
+    TEST/custom.c
     TEST/scene01_smash.c
     TEST/scene02_domino.c
     TEST/scene03_wrecking.c
@@ -27,7 +29,7 @@ add_library(scenes STATIC
     TEST/scene09_tornado.c
     TEST/scene10_blackhole.c)
 target_include_directories(scenes PUBLIC TEST)
-target_link_libraries(scenes PUBLIC phys)
+target_link_libraries(scenes PUBLIC phys m)
 
 if(ANDROID)
     set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)

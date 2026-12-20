@@ -35,6 +35,7 @@ phys_world* phys_world_create(void);
 void phys_world_destroy(phys_world* w);
 void phys_world_clear(phys_world* w);
 void phys_world_set_gravity(phys_world* w, float x, float y, float z);
+void phys_world_get_gravity(const phys_world* w, float out[3]);
 /* Один шаг симуляции; внутри он делится на 4 подшага. */
 void phys_world_step(phys_world* w, float dt);
 

@@ -30,6 +30,9 @@ void phys_world_set_gravity(phys_world* w, float x, float y, float z) {
     w->w.gravity = Vec3(x, y, z);
     w->w.wakeAll();
 }
+void phys_world_get_gravity(const phys_world* w, float out[3]) {
+    out[0] = w->w.gravity.x; out[1] = w->w.gravity.y; out[2] = w->w.gravity.z;
+}
 void phys_world_step(phys_world* w, float dt) { w->w.step(dt); }
 
 phys_body phys_add_box(phys_world* w, float x, float y, float z,

@@ -3,14 +3,21 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "renderer.h"
 #include "scenes.h"
+#include "custom.h"
 
 #define STEP (1.0 / 60.0)
 #define SHOTS 16
 
-enum { BTN_NONE, BTN_MENU, BTN_PREV, BTN_RESTART, BTN_NEXT, BTN_SLOW, BTN_AUTO, BTN_SCENE };
+enum { BTN_NONE, BTN_MENU, BTN_PREV, BTN_RESTART, BTN_NEXT, BTN_SLOW, BTN_AUTO, BTN_SCENE,
+       BTN_PAGE_PREV, BTN_PAGE_NEXT, BTN_PASTE, BTN_EXAMPLE, BTN_DELETE };
+
+#define PER_PAGE 10
+#define CLASSIC_PAGES (SCENE_BUILTIN / PER_PAGE)
+#define CUSTOM_PER_PAGE (PER_PAGE - 3)
 
 typedef struct { float x, y, w, h; int id, arg; } button;
 typedef struct { int active, id; float x, y, sx, sy; int moved; double time; int btn, arg; } pointer;
@@ -19,10 +26,14 @@ struct app_state {
     phys_world* world;
     scene_state state;
     r_camera cam;
-    int scene, menu, slow, autoplay;
+    int scene, menu, slow, autoplay, page;
+    app_host host;
+    char msg[200];
+    int msgBad;
+    double msgUntil;
     int width, height, gl;
     double acc, clock, sceneTime;
-    button buttons[20];
+    button buttons[24];
     int nbuttons;
     pointer ptr[2];
     float pinch;
@@ -37,7 +48,8 @@ static float fit(const app_state* a) {
 }
 
 void app_select(app_state* a, int index) {
-    a->scene = ((index % SCENE_COUNT) + SCENE_COUNT) % SCENE_COUNT;
+    int total = scene_total();
+    a->scene = ((index % total) + total) % total;
     const scene* s = scene_get(a->scene);
     scene_start(a->scene, a->world, &a->state);
     for (int i = 0; i < 3; ++i) a->cam.target[i] = s->target[i];
@@ -47,6 +59,45 @@ void app_select(app_state* a, int index) {
     a->nshots = 0;
     a->sceneTime = 0;
     a->acc = 0;
+}
+
+static void persist(app_state* a) {
+    if (!a->host.data_dir) return;
+    char path[600];
+    for (int k = 0; k < CUSTOM_MAX; ++k) {            /* стираем старое, пишем заново */
+        snprintf(path, sizeof(path), "%s/custom_%d.txt", a->host.data_dir, k);
+        remove(path);
+    }
+    for (int k = 0; k < scene_total() - SCENE_BUILTIN; ++k) {
+        snprintf(path, sizeof(path), "%s/custom_%d.txt", a->host.data_dir, k);
+        FILE* f = fopen(path, "wb");
+        if (!f) continue;
+        const char* t = scene_custom_text(SCENE_BUILTIN + k);
+        fwrite(t, 1, strlen(t), f);
+        fclose(f);
+    }
+}
+
+void app_set_host(app_state* a, const app_host* host) {
+    a->host = *host;
+    if (!host->data_dir || scene_total() > SCENE_BUILTIN) return;
+    static char buf[CUSTOM_TEXT_MAX + 1];
+    char path[600], err[160];
+    for (int k = 0; k < CUSTOM_MAX; ++k) {
+        snprintf(path, sizeof(path), "%s/custom_%d.txt", host->data_dir, k);
+        FILE* f = fopen(path, "rb");
+        if (!f) break;
+        size_t n = fread(buf, 1, CUSTOM_TEXT_MAX, f);
+        fclose(f);
+        buf[n] = 0;
+        scene_add_custom(buf, err, sizeof(err));
+    }
+}
+
+static void say(app_state* a, int bad, const char* fmt, const char* arg) {
+    snprintf(a->msg, sizeof(a->msg), fmt, arg ? arg : "");
+    a->msgBad = bad;
+    a->msgUntil = a->clock + 12.0;
 }
 
 app_state* app_create(void) {
@@ -75,6 +126,7 @@ void app_resize(app_state* a, int width, int height) {
 }
 
 void app_open_menu(app_state* a, int open) { a->menu = open; }
+void app_menu_page(app_state* a, int page) { a->page = page; }
 
 int app_back(app_state* a) {
     if (!a->menu) return 0;
@@ -84,7 +136,7 @@ int app_back(app_state* a) {
 
 static void addButton(app_state* a, float x, float y, float w, float h, int id, int arg,
                       const char* label, int on) {
-    if (a->nbuttons >= 20) return;
+    if (a->nbuttons >= 24) return;
     button b = {x, y, w, h, id, arg};
     a->buttons[a->nbuttons++] = b;
     r_ui_rect(x, y, w, h, on ? 0x2563eb : 0x1e293b, 0.88f);
@@ -96,32 +148,98 @@ static void addButton(app_state* a, float x, float y, float w, float h, int id, 
     r_ui_text(x + (w - tw) * 0.5f, y + (h - size) * 0.5f, size, 0xf8fafc, label);
 }
 
+static int pageCount(void) {
+    int custom = scene_total() - SCENE_BUILTIN;
+    return CLASSIC_PAGES + (custom + CUSTOM_PER_PAGE - 1) / CUSTOM_PER_PAGE + (custom == 0);
+}
+
+/* Сообщение: до двух строк, перенос по пробелам. */
+static void drawMessage(app_state* a, float x, float y, float w, float size, unsigned rgb) {
+    char line[200];
+    const char* p = a->msg;
+    for (int row = 0; row < 2 && *p; ++row) {
+        int len = 0, best = 0;
+        while (p[len] && len < (int)sizeof(line) - 1) {
+            len++;
+            if (p[len] == ' ' || !p[len]) {
+                memcpy(line, p, (size_t)len);
+                line[len] = 0;
+                if (r_ui_text_width(size, line) <= w) best = len; else break;
+            }
+        }
+        if (!best) best = len;
+        memcpy(line, p, (size_t)best);
+        line[best] = 0;
+        r_ui_text(x, y + row * size * 1.25f, size, rgb, line);
+        p += best;
+        while (*p == ' ') p++;
+    }
+}
+
+static void drawMenu(app_state* a, char* text, size_t cap) {
+    float W = (float)a->width, H = (float)a->height;
+    float u = (W < H ? W : H) / 12.0f, pad = u * 0.25f;
+    int pages = pageCount(), custom = scene_total() - SCENE_BUILTIN;
+    if (a->page >= pages) a->page = pages - 1;
+    if (a->page < 0) a->page = 0;
+    int isCustom = a->page >= CLASSIC_PAGES;
+
+    r_ui_rect(0, 0, W, H, 0x020617, 0.85f);
+    snprintf(text, cap, isCustom ? "Свои тесты  %d/%d" : "TEST  %d/%d", a->page + 1, pages);
+    float hs = u * 0.75f, hw = r_ui_text_width(hs, text);
+    if (hw > W - pad * 4) hs *= (W - pad * 4) / hw;
+    r_ui_text(pad * 2, pad * 2, hs, 0xfbbf24, text);
+
+    int cols = W > H ? 2 : 1, rows = PER_PAGE / cols;
+    float top = u * 1.6f, bottom = H - u * 1.6f - (isCustom ? u * 1.3f : 0);
+    float bh = (bottom - top) / rows, bw = (W - pad * 2) / cols;
+    for (int c = 0; c < PER_PAGE; ++c) {
+        float x = pad + (c / rows) * bw, y = top + (c % rows) * bh;
+        if (!isCustom) {
+            int i = a->page * PER_PAGE + c;
+            snprintf(text, cap, "%d. %s", i + 1, scene_get(i)->name);
+            addButton(a, x, y, bw - pad, bh - pad, BTN_SCENE, i, text, i == a->scene);
+        } else if (c < 3) {
+            const char* names[3] = {"Вставить из буфера", "Пример", "Удалить текущий"};
+            int ids[3] = {BTN_PASTE, BTN_EXAMPLE, BTN_DELETE};
+            addButton(a, x, y, bw - pad, bh - pad, ids[c], 0, names[c], 0);
+        } else {
+            int k = (a->page - CLASSIC_PAGES) * CUSTOM_PER_PAGE + (c - 3);
+            if (k >= custom) continue;
+            int i = SCENE_BUILTIN + k;
+            snprintf(text, cap, "%d. %s", i + 1, scene_get(i)->name);
+            addButton(a, x, y, bw - pad, bh - pad, BTN_SCENE, i, text, i == a->scene);
+        }
+    }
+    if (isCustom) {
+        float ms = u * 0.34f, my = bottom + pad * 0.3f;
+        if (a->clock < a->msgUntil && a->msg[0])
+            drawMessage(a, pad * 2, my, W - pad * 4, ms, a->msgBad ? 0xf87171 : 0x86efac);
+        else if (!custom)
+            r_ui_text(pad * 2, my, ms, 0x94a3b8, "Скопируй описание сцены и нажми «Вставить из буфера»");
+        else
+            r_ui_text(pad * 2, my, ms, 0x94a3b8, "Формат: docs/CUSTOM_TESTS.md в репозитории");
+    }
+    float y = H - u * 1.4f, w3 = (W - pad * 4) / 3.0f;
+    addButton(a, pad, y, w3, u * 1.15f, BTN_PAGE_PREV, 0, "◀ Назад", 0);
+    addButton(a, pad * 2 + w3, y, w3, u * 1.15f, BTN_MENU, 0, "Закрыть", 0);
+    addButton(a, pad * 3 + w3 * 2, y, w3, u * 1.15f, BTN_PAGE_NEXT, 0, "Далее ▶", 0);
+}
+
 static void drawUi(app_state* a) {
     float W = (float)a->width, H = (float)a->height;
     float u = (W < H ? W : H) / 12.0f, pad = u * 0.25f;
     const scene* s = scene_get(a->scene);
-    char text[128];
+    char text[160];
     a->nbuttons = 0;
     r_ui_begin(a->width, a->height);
 
     if (a->menu) {
-        r_ui_rect(0, 0, W, H, 0x020617, 0.82f);
-        const char* title = "TEST — 10 демонстраций физики";
-        float hs = u * 0.75f, hw = r_ui_text_width(hs, title);
-        if (hw > W - pad * 4) hs *= (W - pad * 4) / hw;
-        r_ui_text(pad * 2, pad * 2, hs, 0xfbbf24, title);
-        int cols = W > H ? 2 : 1, rows = SCENE_COUNT / cols;
-        float top = u * 1.5f, bh = (H - top - u * 1.6f) / rows, bw = (W - pad * 2) / cols;
-        for (int i = 0; i < SCENE_COUNT; ++i) {
-            snprintf(text, sizeof(text), "%d. %s", i + 1, scene_get(i)->name);
-            addButton(a, pad + (i / rows) * bw, top + (i % rows) * bh, bw - pad, bh - pad,
-                      BTN_SCENE, i, text, i == a->scene);
-        }
-        addButton(a, W * 0.3f, H - u * 1.4f, W * 0.4f, u * 1.15f, BTN_MENU, 0, "Закрыть", 0);
+        drawMenu(a, text, sizeof(text));
     } else {
         addButton(a, pad, pad, u * 2.7f, u * 1.15f, BTN_MENU, 0, "≡ TEST", 0);
         float tx = u * 2.7f + pad * 3, size = u * 0.55f;
-        snprintf(text, sizeof(text), "%d/10  %s", a->scene + 1, s->name);
+        snprintf(text, sizeof(text), "%d/%d  %s", a->scene + 1, scene_total(), s->name);
         float tw = r_ui_text_width(size, text);
         if (tx + tw > W - pad) size *= (W - pad - tx) / tw;
         r_ui_text(tx, pad + u * 0.05f, size, 0xf8fafc, text);
@@ -196,7 +314,9 @@ static void shoot(app_state* a, float x, float y) {
         p[i] = eye[i] + d[i] * start;
         v[i] = d[i] * speed;
     }
-    if (a->scene != 9) v[1] += 0.5f * 9.81f * (cam.dist - start) / speed; /* поправка на гравитацию */
+    float g[3];
+    phys_world_get_gravity(a->world, g);
+    v[1] -= 0.5f * g[1] * (cam.dist - start) / speed;   /* поправка на гравитацию сцены */
 
     int id;
     if (a->nshots < SHOTS) {
@@ -220,15 +340,54 @@ static const button* hit(const app_state* a, float x, float y) {
     return NULL;
 }
 
+static void addScene(app_state* a, const char* text) {
+    char err[160];
+    int idx = scene_add_custom(text, err, sizeof(err));
+    if (idx < 0) { say(a, 1, "%s", err); return; }
+    persist(a);
+    a->menu = 0;
+    app_select(a, idx);
+    say(a, 0, "Тест добавлен: %s", scene_get(idx)->name);
+}
+
+static void pasteScene(app_state* a) {
+    char* clip = a->host.clipboard ? a->host.clipboard() : NULL;
+    if (!clip || !*clip) {
+        say(a, 1, "Буфер обмена пуст. Скопируй текст сцены и нажми кнопку снова", 0);
+        free(clip);
+        return;
+    }
+    addScene(a, clip);
+    free(clip);
+}
+
 static void press(app_state* a, int id, int arg) {
     switch (id) {
-        case BTN_MENU: a->menu = !a->menu; break;
+        case BTN_MENU:
+            a->menu = !a->menu;
+            if (a->menu && a->scene < SCENE_BUILTIN) a->page = a->scene / PER_PAGE;
+            else if (a->menu) a->page = CLASSIC_PAGES + (a->scene - SCENE_BUILTIN) / CUSTOM_PER_PAGE;
+            break;
         case BTN_PREV: app_select(a, a->scene - 1); break;
         case BTN_NEXT: app_select(a, a->scene + 1); break;
         case BTN_RESTART: app_select(a, a->scene); break;
         case BTN_SLOW: a->slow = !a->slow; break;
         case BTN_AUTO: a->autoplay = !a->autoplay; a->sceneTime = 0; break;
         case BTN_SCENE: a->menu = 0; app_select(a, arg); break;
+        case BTN_PAGE_PREV: a->page = (a->page + pageCount() - 1) % pageCount(); break;
+        case BTN_PAGE_NEXT: a->page = (a->page + 1) % pageCount(); break;
+        case BTN_PASTE: pasteScene(a); break;
+        case BTN_EXAMPLE: addScene(a, scene_custom_example()); break;
+        case BTN_DELETE:
+            if (scene_is_custom(a->scene)) {
+                scene_remove_custom(a->scene);
+                persist(a);
+                say(a, 0, "Тест удалён", 0);
+                app_select(a, 0);
+            } else {
+                say(a, 1, "Сначала выбери свой тест из списка (он должен быть открыт), потом удаляй", 0);
+            }
+            break;
         default: break;
     }
 }

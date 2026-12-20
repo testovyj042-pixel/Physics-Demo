@@ -9,7 +9,10 @@
 extern "C" {
 #endif
 
-#define SCENE_COUNT 10
+#define SCENE_COUNT 10      /* первые 10 — "классика" */
+#define EXTRA_COUNT 40      /* ещё 40 в scenes_extra.c */
+#define SCENE_BUILTIN 50
+#define CUSTOM_MAX 24       /* сколько своих тестов можно добавить */
 #define SCENE_IDS 256
 
 typedef struct {
@@ -19,6 +22,7 @@ typedef struct {
     int n;
     float flash;          /* вспышка на экране 0..1 (для взрывов) */
     unsigned rng;
+    int index;            /* номер сцены в общем списке */
 } scene_state;
 
 typedef struct {
@@ -36,6 +40,15 @@ extern const scene scene01_smash, scene02_domino, scene03_wrecking, scene04_expl
     scene10_blackhole;
 
 const scene* scene_get(int index);
+int scene_total(void);                      /* 50 встроенных + свои */
+void extra_build(scene* out);               /* 40 сцен из scenes_extra.c */
+
+/* Свои тесты: текстовое описание (формат — docs/CUSTOM_TESTS.md). */
+int scene_add_custom(const char* text, char* err, int errlen); /* индекс сцены или -1 */
+void scene_remove_custom(int index);
+int scene_is_custom(int index);
+const char* scene_custom_text(int index);
+const char* scene_custom_example(void);
 /* Очищает мир и строит сцену заново. */
 void scene_start(int index, phys_world* w, scene_state* s);
 void scene_step(int index, phys_world* w, scene_state* s, float dt);

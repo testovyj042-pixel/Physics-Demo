@@ -4,7 +4,7 @@ from PIL import Image, ImageDraw, ImageFont
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 W, H, SIZE, PAD = 512, 512, 30, 2
 font = ImageFont.truetype(FONT, SIZE)
-codes = list(range(32, 127)) + [0x401] + list(range(0x410, 0x450)) + [0x451, 0x2014, 0x2022, 0x25B6, 0x25C0, 0x21BB, 0x2261]
+codes = list(range(32, 127)) + [0x401, 0xD7, 0xAB, 0xBB] + list(range(0x410, 0x450)) + [0x451, 0x2014, 0x2022, 0x25B6, 0x25C0, 0x21BB, 0x2261]
 img = Image.new("L", (W, H), 0)
 draw = ImageDraw.Draw(img)
 ascent, descent = font.getmetrics()

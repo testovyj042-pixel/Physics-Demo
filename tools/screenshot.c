@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "app.h"
+#include "scenes.h"
 
 int main(int argc, char** argv) {
     if (argc < 6) return 2;
@@ -37,7 +38,15 @@ int main(int argc, char** argv) {
     app_resize(a, W, H);
     app_select(a, scene);
     for (int i = 0; i < (int)(seconds * 60); ++i) app_frame(a, 1.0 / 60.0);
-    if (argc > 6) app_open_menu(a, 1);
+    if (argc > 6) {
+        if (argc > 7 && atoi(argv[7]) >= 5) { /* страница своих тестов: добавим пример и пару ошибок */
+            char err[160];
+            scene_add_custom(scene_custom_example(), err, sizeof(err));
+            scene_add_custom("ground\nball 0 5 0 1 1\nball 3 5 0 1 1\nname Падение шаров\n", err, sizeof(err));
+        }
+        app_open_menu(a, 1);
+        if (argc > 7) app_menu_page(a, atoi(argv[7]));
+    }
     app_frame(a, 0);
 
     unsigned char* px = malloc((size_t)W * H * 4);

@@ -3,6 +3,9 @@
 #include <android/log.h>
 #include <android/window.h>
 #include <android_native_app_glue.h>
+#include <jni.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #include "app.h"
@@ -18,6 +21,59 @@ typedef struct {
     int focused;
     double last;
 } host;
+
+static struct android_app* g_android;
+static int g_attached;
+
+/* Текст из буфера обмена Android через JNI. Возвращает malloc-строку или NULL. */
+static char* read_clipboard(void) {
+    JavaVM* vm = g_android->activity->vm;
+    JNIEnv* env = NULL;
+    if ((*vm)->AttachCurrentThread(vm, (void*)&env, NULL) != JNI_OK || !env) return NULL;
+    g_attached = 1;
+    char* result = NULL;
+    (*env)->PushLocalFrame(env, 16);
+    jobject act = g_android->activity->clazz;
+    jclass ctx = (*env)->GetObjectClass(env, act);
+    jmethodID getService = (*env)->GetMethodID(env, ctx, "getSystemService",
+                                               "(Ljava/lang/String;)Ljava/lang/Object;");
+    jobject cm = getService ? (*env)->CallObjectMethod(env, act, getService,
+                                                       (*env)->NewStringUTF(env, "clipboard")) : NULL;
+    jobject clip = NULL, item = NULL, text = NULL;
+    if (cm && !(*env)->ExceptionCheck(env)) {
+        jclass cmc = (*env)->GetObjectClass(env, cm);
+        jmethodID getClip = (*env)->GetMethodID(env, cmc, "getPrimaryClip", "()Landroid/content/ClipData;");
+        clip = getClip ? (*env)->CallObjectMethod(env, cm, getClip) : NULL;
+    }
+    if (clip && !(*env)->ExceptionCheck(env)) {
+        jclass cc = (*env)->GetObjectClass(env, clip);
+        jmethodID count = (*env)->GetMethodID(env, cc, "getItemCount", "()I");
+        jmethodID getItem = (*env)->GetMethodID(env, cc, "getItemAt", "(I)Landroid/content/ClipData$Item;");
+        if (count && getItem && (*env)->CallIntMethod(env, clip, count) > 0)
+            item = (*env)->CallObjectMethod(env, clip, getItem, 0);
+    }
+    if (item && !(*env)->ExceptionCheck(env)) {
+        jclass ic = (*env)->GetObjectClass(env, item);
+        jmethodID coerce = (*env)->GetMethodID(env, ic, "coerceToText",
+                                               "(Landroid/content/Context;)Ljava/lang/CharSequence;");
+        text = coerce ? (*env)->CallObjectMethod(env, item, coerce, act) : NULL;
+    }
+    if (text && !(*env)->ExceptionCheck(env)) {
+        jclass tc = (*env)->GetObjectClass(env, text);
+        jmethodID toString = (*env)->GetMethodID(env, tc, "toString", "()Ljava/lang/String;");
+        jstring js = toString ? (jstring)(*env)->CallObjectMethod(env, text, toString) : NULL;
+        if (js && !(*env)->ExceptionCheck(env)) {
+            const char* utf = (*env)->GetStringUTFChars(env, js, NULL);
+            if (utf) {
+                result = strdup(utf);
+                (*env)->ReleaseStringUTFChars(env, js, utf);
+            }
+        }
+    }
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);   /* нет доступа к буферу и т.п. */
+    (*env)->PopLocalFrame(env, NULL);
+    return result;
+}
 
 static double now(void) {
     struct timespec t;
@@ -108,7 +164,12 @@ void android_main(struct android_app* android) {
     h.display = EGL_NO_DISPLAY;
     h.surface = EGL_NO_SURFACE;
     h.context = EGL_NO_CONTEXT;
+    g_android = android;
     android->userData = &h;
+    {
+        app_host host = {android->activity->internalDataPath, read_clipboard};
+        app_set_host(h.app, &host);
+    }
     android->onAppCmd = on_cmd;
     android->onInputEvent = on_input;
     ANativeActivity_setWindowFlags(android->activity, AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
@@ -136,4 +197,5 @@ void android_main(struct android_app* android) {
     }
     egl_stop(&h);
     app_destroy(h.app);
+    if (g_attached) (*android->activity->vm)->DetachCurrentThread(android->activity->vm);
 }
